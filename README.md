@@ -1,6 +1,6 @@
 # SilkFlow CLI
 
-A Node.js command-line version of [SilkFlow](https://renderfox5213/silkflow): optical-flow motion blur, shutter trails, and linear frame blending for video.
+A Node.js command-line version of [SilkFlow](https://github.com/renderfox5213/silkflow): optical-flow motion blur, shutter trails, and linear frame blending for video.
 
 It uses the same motion-estimation approach as the browser engine — low-resolution luma block matching, seeded coarse-to-fine search, sub-pixel refinement, edge-aware smoothing, and per-cell confidence with a clean crossfade fallback so uncertain vectors never bend text or sharp edges — running on the CPU between `ffmpeg` decode and encode pipes.
 
