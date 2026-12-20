@@ -1,0 +1,32 @@
+{
+  "name": "silkflow-cli",
+  "version": "0.1.0",
+  "description": "SilkFlow CLI — optical-flow frame interpolation, shutter trails, and linear frame blending for video.",
+  "type": "module",
+  "bin": {
+    "silkflow": "bin/silkflow.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [
+    "silkflow",
+    "optical-flow",
+    "frame-interpolation",
+    "video",
+    "ffmpeg",
+    "cli",
+    "motion-blur",
+    "shutter"
+  ],
+  "license": "MIT"
+}
