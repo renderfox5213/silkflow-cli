@@ -160,7 +160,7 @@ export async function probeMedia(input) {
 export class FrameReader {
   /**
    * @param {string} input
-   * @param {{width:number,height:number,fps:number,frameCount:number}} media
+   * @param {{width:number,height:number,fps:number,frameCount:number,sourceWidth?:number,sourceHeight?:number}} media
    */
   constructor(input, media) {
     this.width = media.width;
@@ -173,6 +173,10 @@ export class FrameReader {
     this._stderr = '';
     this._spawnError = null;
 
+    const needsScale =
+      Number.isFinite(media.sourceWidth) &&
+      Number.isFinite(media.sourceHeight) &&
+      (media.sourceWidth !== media.width || media.sourceHeight !== media.height);
     const args = [
       '-v',
       'error',
@@ -184,6 +188,9 @@ export class FrameReader {
       '-an',
       '-sn',
       '-dn',
+      ...(needsScale
+        ? ['-vf', `scale=${media.width}:${media.height}:flags=lanczos`]
+        : []),
       '-fps_mode',
       'passthrough',
       '-f',
@@ -322,6 +329,7 @@ export class FrameEncoder {
    * @param {number} opts.height
    * @param {number} opts.fps
    * @param {number} opts.bitrate
+   * @param {number} [opts.audioBitrate]
    * @param {object} opts.preset
    * @param {boolean} opts.includeAudio
    */
@@ -332,6 +340,9 @@ export class FrameEncoder {
     this._stdinError = null;
 
     const { input, format, width, height, fps, bitrate, preset, includeAudio } = opts;
+    const defaultAudioBitrate = format === 'webm' ? 160_000 : 192_000;
+    const audioBitrate = Math.round(opts.audioBitrate || defaultAudioBitrate);
+    const audioBitrateArg = `${Math.max(8, Math.round(audioBitrate / 1000))}k`;
     const args = [
       '-y',
       '-v',
@@ -384,7 +395,7 @@ export class FrameEncoder {
         '-color_trc',
         'bt709',
       );
-      if (includeAudio) args.push(...audioFilter, '-c:a', 'libopus', '-b:a', '160k', '-shortest');
+      if (includeAudio) args.push(...audioFilter, '-c:a', 'libopus', '-b:a', audioBitrateArg, '-shortest');
       args.push('-f', 'webm', this.tempOutput);
     } else {
       args.push(
@@ -409,7 +420,7 @@ export class FrameEncoder {
         '-color_trc',
         'bt709',
       );
-      if (includeAudio) args.push(...audioFilter, '-c:a', 'aac', '-b:a', '192k', '-shortest');
+      if (includeAudio) args.push(...audioFilter, '-c:a', 'aac', '-b:a', audioBitrateArg, '-shortest');
       args.push('-movflags', '+faststart', '-f', 'mp4', this.tempOutput);
     }
 

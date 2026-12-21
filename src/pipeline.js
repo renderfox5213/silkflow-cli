@@ -44,6 +44,70 @@ export function formatFps(fps) {
   return String(rounded);
 }
 
+/** @param {number} value */
+function evenDimension(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 2;
+  return Math.max(2, Math.round(n / 2) * 2);
+}
+
+/**
+ * Resolve requested output dimensions while preserving the source aspect
+ * ratio and rounding both sides to even pixels for yuv420p output.
+ * When both sides are supplied they must match the source aspect ratio; pass
+ * only one to auto-derive the other.
+ *
+ * @param {number} sourceWidth
+ * @param {number} sourceHeight
+ * @param {number|null} [requestedWidth]
+ * @param {number|null} [requestedHeight]
+ * @returns {{width:number,height:number}}
+ */
+export function resolveOutputDimensions(sourceWidth, sourceHeight, requestedWidth = null, requestedHeight = null) {
+  const srcW = Math.max(1, Number(sourceWidth) || 1);
+  const srcH = Math.max(1, Number(sourceHeight) || 1);
+  const hasW = Number.isFinite(requestedWidth) && requestedWidth > 0;
+  const hasH = Number.isFinite(requestedHeight) && requestedHeight > 0;
+  let width;
+  let height;
+
+  if (hasW && hasH) {
+    width = evenDimension(requestedWidth);
+    height = evenDimension(requestedHeight);
+    const sourceRatio = srcW / srcH;
+    const outputRatio = width / height;
+    if (Math.abs(outputRatio - sourceRatio) / sourceRatio > 0.02) {
+      throw new Error(
+        `--width and --height must preserve the source aspect ratio (${srcW}:${srcH}); ` +
+          'specify only one to auto-scale the other side.',
+      );
+    }
+  } else if (hasW) {
+    width = evenDimension(requestedWidth);
+    height = evenDimension((width * srcH) / srcW);
+  } else if (hasH) {
+    height = evenDimension(requestedHeight);
+    width = evenDimension((height * srcW) / srcH);
+  } else {
+    width = evenDimension(srcW);
+    height = evenDimension(srcH);
+  }
+  return { width: Math.max(2, width), height: Math.max(2, height) };
+}
+
+/**
+ * Resolve the final output path from an explicit --output or the automatic
+ * `<name>-silkflow-<fps>fps-<mode>.<ext>` name.
+ */
+export function resolveOutputPath({ inputPath, mode, outFps, linearNative, format, output }) {
+  const fpsTag = linearNative && mode === 'linear' ? '' : `${formatFps(outFps)}fps-`;
+  const ext = format;
+  const inputDir = path.dirname(inputPath);
+  const baseName = path.basename(inputPath, path.extname(inputPath));
+  const defaultOutput = path.join(inputDir, `${baseName}-silkflow-${fpsTag}${MODE_SLUG[mode]}.${ext}`);
+  return path.resolve(output || defaultOutput);
+}
+
 function validateRange(value, min, max, name) {
   if (!Number.isFinite(value) || value < min || value > max) {
     throw new Error(`${name} must be between ${min} and ${max}.`);
@@ -66,6 +130,10 @@ function validateRange(value, min, max, name) {
  * @param {number} [options.samples]
  * @param {number} [options.blend]
  * @param {number|null} [options.fps]      optional resample fps for linear blend
+ * @param {number|null} [options.width]    requested output width (aspect-locked)
+ * @param {number|null} [options.height]   requested output height (aspect-locked)
+ * @param {number|null} [options.videoBitrate]  override video bitrate in bits/s
+ * @param {number|null} [options.audioBitrate]  audio bitrate in bits/s
  * @param {boolean} [options.mute]
  * @param {(info: object) => void} [options.onInfo]
  * @param {(progress: {frame:number,total:number,elapsed:number}) => void} [options.onProgress]
@@ -89,8 +157,14 @@ export async function processVideo(options) {
 
   const media = await probeMedia(inputPath);
   const srcFps = media.fps;
-  const width = media.width;
-  const height = media.height;
+  const sourceWidth = media.width;
+  const sourceHeight = media.height;
+  const { width, height } = resolveOutputDimensions(
+    sourceWidth,
+    sourceHeight,
+    options.width ?? null,
+    options.height ?? null,
+  );
   const frameCount = media.frameCount;
 
   const shutterAngle = Number.isFinite(options.shutterAngle) ? options.shutterAngle : 180;
@@ -133,12 +207,15 @@ export async function processVideo(options) {
     totalFrames = Math.floor(((frameCount - 1) * outFps) / srcFps + 1e-6) + 1;
   }
 
-  const fpsTag = linearNative && mode === 'linear' ? '' : `${formatFps(outFps)}fps-`;
   const ext = format;
-  const inputDir = path.dirname(inputPath);
-  const baseName = path.basename(inputPath, path.extname(inputPath));
-  const defaultOutput = path.join(inputDir, `${baseName}-silkflow-${fpsTag}${MODE_SLUG[mode]}.${ext}`);
-  const outputPath = path.resolve(options.output || defaultOutput);
+  const outputPath = resolveOutputPath({
+    inputPath,
+    mode,
+    outFps,
+    linearNative,
+    format,
+    output: options.output,
+  });
 
   if (outputPath === inputPath) {
     throw new Error('Output path must be different from the input path.');
@@ -153,7 +230,15 @@ export async function processVideo(options) {
   const outDir = path.dirname(outputPath);
   fs.mkdirSync(outDir, { recursive: true });
 
-  const bitrate = computeBitrate(format, preset, width, height, outFps);
+  const hasVideoBitrateOverride = Number.isFinite(options.videoBitrate) && options.videoBitrate > 0;
+  const bitrate = hasVideoBitrateOverride
+    ? Math.round(options.videoBitrate)
+    : computeBitrate(format, preset, width, height, outFps);
+  const audioBitrate = Number.isFinite(options.audioBitrate) && options.audioBitrate > 0
+    ? Math.round(options.audioBitrate)
+    : format === 'webm'
+      ? 160_000
+      : 192_000;
   const includeAudio = media.hasAudio && !options.mute;
   const shutter = shutterFramesFromAngle(shutterAngle, srcFps, outFps);
 
@@ -173,10 +258,14 @@ export async function processVideo(options) {
     totalFrames,
     width,
     height,
+    sourceWidth,
+    sourceHeight,
     quality,
     qualityLabel: preset.label,
     format,
     bitrate,
+    videoBitrateOverridden: hasVideoBitrateOverride,
+    audioBitrate,
     includeAudio,
     shutterAngle,
     shutter,
@@ -189,7 +278,13 @@ export async function processVideo(options) {
   options.onInfo?.(info);
 
   const frameBytes = width * height * 3;
-  const reader = new FrameReader(inputPath, media);
+  const reader = new FrameReader(inputPath, {
+    ...media,
+    width,
+    height,
+    sourceWidth,
+    sourceHeight,
+  });
   // Expose input label for decode error messages.
   reader.inputLabel = inputPath;
   const encoder = new FrameEncoder({
@@ -201,6 +296,7 @@ export async function processVideo(options) {
     height,
     fps: outFps,
     bitrate,
+    audioBitrate,
     preset,
     includeAudio,
   });

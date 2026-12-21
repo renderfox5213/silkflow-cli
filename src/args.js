@@ -64,11 +64,50 @@ function requireValue(argv, index, option) {
   return argv[index + 1];
 }
 
+/**
+ * Parse a bitrate option. Plain numbers are kilobits per second; optional
+ * suffixes accept `k`/`kbps`, `m`/`mbps`, or raw `bps`.
+ * @param {string} raw
+ * @param {string} label
+ * @returns {number} bits per second
+ */
+export function parseBitrate(raw, label) {
+  const text = String(raw).trim().toLowerCase();
+  const match = text.match(/^(\d+(?:\.\d*)?|\.\d+)\s*(kbps|mbps|gbps|bps|kb|mb|gb|k|m|g)?$/);
+  if (!match) {
+    throw new UsageError(`${label} must be a bitrate like 8000 (kbps), 8M, or 192k.`);
+  }
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new UsageError(`${label} must be a positive bitrate.`);
+  }
+  const suffix = match[2] || '';
+  let bps;
+  if (suffix === 'm' || suffix === 'mb' || suffix === 'mbps') bps = value * 1_000_000;
+  else if (suffix === 'g' || suffix === 'gb' || suffix === 'gbps') bps = value * 1_000_000_000;
+  else if (suffix === 'bps') bps = value;
+  else bps = value * 1000;
+  bps = Math.round(bps);
+  if (bps < 16_000 || bps > 200_000_000) {
+    throw new UsageError(`${label} must be between 16 kbps and 200 Mbps (got "${raw}").`);
+  }
+  return bps;
+}
+
+function parseDimension(raw, label) {
+  const value = parseNumber(raw, label);
+  if (!Number.isInteger(value) || value < 2 || value > 16384) {
+    throw new UsageError(`${label} must be a whole number of pixels between 2 and 16384 (got "${raw}").`);
+  }
+  return value;
+}
+
 export const HELP_TEXT = `SilkFlow CLI — frame blending & optical-flow motion blur
 
 Usage:
   silkflow <video> <mode> <target fps> <quality> [options]
   silkflow <video> "linear blend" <quality> [options]
+  silkflow --interactive [video]
 
 Positional arguments:
   <video>        Path to the input video file
@@ -98,8 +137,13 @@ Options:
       --samples <n>         Shutter samples per frame for optical flow (1–64, default 8)
       --blend <0..1>        Temporal blend factor for native-cadence linear blend (default 0.5)
       --fps <n>             Optional resample fps for linear blend only
+      --width <px>          Output width; height is derived to preserve the source aspect ratio
+      --height <px>         Output height; width is derived to preserve the source aspect ratio
+      --video-bitrate <rate> Override the video bitrate (kbps by default, or e.g. 8M / 6000k)
+      --audio-bitrate <rate> Audio bitrate (kbps by default; MP4 AAC default 192k, WebM Opus 160k)
   -j, --jobs <n>            Render threads for optical flow (default: CPU count, max 8; 1 = main thread)
       --mute                Do not include the input audio track
+  -i, --interactive         Ask for options step by step instead of passing a long command
   -q, --quiet               Suppress progress output
   -h, --help                Show this help
   -V, --version             Print the version
@@ -113,6 +157,8 @@ Examples:
   silkflow clip.mp4 shutter trail 120 master -o clip-blur.mp4
   silkflow clip.mp4 "linear blend" high --blend 0.5
   silkflow clip.mp4 optical flow 60 high --format webm --samples 12
+  silkflow clip.mp4 flow 120 high --width 1280 --video-bitrate 8M --audio-bitrate 192k
+  silkflow --interactive
 `;
 
 function normalizeModeToken(raw) {
@@ -138,8 +184,13 @@ export function parseArgs(argv, { version }) {
     samples: 8,
     blend: 0.5,
     fps: null,
+    width: null,
+    height: null,
+    videoBitrate: null,
+    audioBitrate: null,
     jobs: 0,
     mute: false,
+    interactive: false,
   };
   /** @type {string[]} */
   const positional = [];
@@ -180,9 +231,25 @@ export function parseArgs(argv, { version }) {
         case '--quiet':
           options.quiet = true;
           break;
+        case '--interactive':
+          options.interactive = true;
+          break;
         case '--mute':
         case '--no-audio':
           options.mute = true;
+          break;
+        case '--width':
+          options.width = parseDimension(valueOf('--width'), '--width');
+          break;
+        case '--height':
+          options.height = parseDimension(valueOf('--height'), '--height');
+          break;
+        case '--video-bitrate':
+        case '--bitrate':
+          options.videoBitrate = parseBitrate(valueOf('--video-bitrate'), '--video-bitrate');
+          break;
+        case '--audio-bitrate':
+          options.audioBitrate = parseBitrate(valueOf('--audio-bitrate'), '--audio-bitrate');
           break;
         case '--output':
           options.output = valueOf('--output');
@@ -248,6 +315,9 @@ export function parseArgs(argv, { version }) {
         case '-q':
           options.quiet = true;
           break;
+        case '-i':
+          options.interactive = true;
+          break;
         case '-o':
           options.output = requireValue(argv, i, '-o');
           i += 1;
@@ -280,6 +350,20 @@ export function parseArgs(argv, { version }) {
 
   if (options.help || options.version) {
     return { ...options, help: options.help, version: options.version, versionText: version };
+  }
+  if (options.interactive) {
+    if (positional.length > 1) {
+      throw new UsageError('--interactive accepts at most one input video path.');
+    }
+    return {
+      ...options,
+      interactive: true,
+      input: positional[0] || null,
+      mode: null,
+      targetFps: null,
+      quality: null,
+      versionText: version,
+    };
   }
   if (positional.length === 0) {
     throw new UsageError('Missing arguments. Run "silkflow --help" for usage.');
@@ -396,6 +480,9 @@ export function parseArgs(argv, { version }) {
   }
   if (!Number.isInteger(options.jobs) || options.jobs < 0 || options.jobs > 64) {
     throw new UsageError('--jobs must be an integer between 0 (auto) and 64.');
+  }
+  if (options.audioBitrate !== null && (options.audioBitrate < 16_000 || options.audioBitrate > 512_000)) {
+    throw new UsageError('--audio-bitrate must be between 16 kbps and 512 kbps.');
   }
 
   // Infer format from the output extension when --format was not given.

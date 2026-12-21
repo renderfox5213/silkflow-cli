@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseArgs, UsageError } from '../src/args.js';
+import { parseArgs, parseBitrate, UsageError } from '../src/args.js';
 
 const meta = { version: '0.1.0' };
 
@@ -92,8 +92,56 @@ test('parses options, short flags and format inference', () => {
   assert.throws(() => parseArgs(['a.mp4', 'flow', '60', 'high', '-o', 'x.mkv'], meta), UsageError);
 });
 
+test('parses resolution and bitrate options with unit suffixes', () => {
+  const opts = parseArgs(
+    [
+      'clip.mp4',
+      'flow',
+      '60',
+      'high',
+      '--width',
+      '1280',
+      '--height=720',
+      '--video-bitrate',
+      '8M',
+      '--audio-bitrate=192k',
+    ],
+    meta,
+  );
+  assert.equal(opts.width, 1280);
+  assert.equal(opts.height, 720);
+  assert.equal(opts.videoBitrate, 8_000_000);
+  assert.equal(opts.audioBitrate, 192_000);
+
+  const alias = parseArgs(['clip.mp4', 'flow', '60', 'high', '--bitrate', '6000'], meta);
+  assert.equal(alias.videoBitrate, 6_000_000);
+  assert.equal(parseBitrate('1.5M', '--video-bitrate'), 1_500_000);
+  assert.equal(parseBitrate('128kbps', '--audio-bitrate'), 128_000);
+  assert.equal(parseBitrate('64000bps', '--audio-bitrate'), 64_000);
+
+  assert.throws(() => parseArgs(['a.mp4', 'flow', '60', 'high', '--width', '1'], meta), UsageError);
+  assert.throws(() => parseArgs(['a.mp4', 'flow', '60', 'high', '--height', '720.5'], meta), UsageError);
+  assert.throws(() => parseArgs(['a.mp4', 'flow', '60', 'high', '--video-bitrate', '8x'], meta), UsageError);
+  assert.throws(() => parseArgs(['a.mp4', 'flow', '60', 'high', '--audio-bitrate', '1'], meta), UsageError);
+  assert.throws(() => parseArgs(['a.mp4', 'flow', '60', 'high', '--audio-bitrate', '600k'], meta), UsageError);
+  assert.throws(() => parseArgs(['a.mp4', 'flow', '60', 'high', '--audio-bitrate', '12k'], meta), UsageError);
+  assert.equal(parseArgs(['a.mp4', 'flow', '60', 'high', '--audio-bitrate', '16k'], meta).audioBitrate, 16_000);
+  assert.equal(parseArgs(['a.mp4', 'flow', '60', 'high', '--audio-bitrate', '512k'], meta).audioBitrate, 512_000);
+});
+
+test('parses interactive mode with an optional input path', () => {
+  const bare = parseArgs(['--interactive'], meta);
+  assert.equal(bare.interactive, true);
+  assert.equal(bare.input, null);
+  const withInput = parseArgs(['-i', 'clip.mp4'], meta);
+  assert.equal(withInput.interactive, true);
+  assert.equal(withInput.input, 'clip.mp4');
+  assert.throws(() => parseArgs(['--interactive', 'a.mp4', 'b.mp4'], meta), UsageError);
+});
+
 test('help and version short-circuit parsing', () => {
   assert.equal(parseArgs(['--help'], meta).help, true);
   assert.equal(parseArgs(['-h'], meta).help, true);
   assert.equal(parseArgs(['--version'], meta).version, true);
+  assert.ok(parseArgs(['--help'], meta).versionText);
 });

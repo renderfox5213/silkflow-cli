@@ -7,7 +7,10 @@ It uses the same motion-estimation approach as the browser engine — low-resolu
 - **Zero npm dependencies.** Only Node.js, `ffmpeg`, and `ffprobe` are required.
 - **Streaming.** Frames move as RGB24 rawvideo over pipes; nothing is buffered as a full clip in memory.
 - **Three modes.** Optical flow, shutter trail, and linear blend share the browser app's timing and quality rules.
-- **Audio-aware.** Source audio is preserved by default, paced to the rendered video length, and can be dropped with `--mute`.
+- **Audio-aware.** Source audio is preserved by default, paced to the rendered video length, encoded at a selectable bitrate, and can be dropped with `--mute`.
+- **Resolution and bitrate control.** Request a width or height and the other side is derived to preserve the source aspect ratio with even output dimensions. Override the automatic video bitrate and audio bitrate per render.
+- **Interactive setup.** Run `silkflow --interactive` to answer a few prompts instead of typing a long command; it shows the probed source, previews the aspect-locked resolution and validates every answer before rendering.
+- **Live stopwatch and rolling ETA.** Progress lines show elapsed time and an ETA based on recent frame throughput.
 - **Fast optical flow.** Rendering is split across worker threads with shared frame, flow-field, and output buffers.
 
 ## Install
@@ -60,6 +63,7 @@ The command writes `clip-silkflow-60fps-optical-flow.mp4` next to the input file
 ```text
 silkflow <path-to-video> <mode> <target fps> <video quality> [options]
 silkflow <path-to-video> "linear blend" <video quality> [options]
+silkflow --interactive [video]
 ```
 
 - **`mode`** — `optical flow`, `shutter trail`, or `linear blend` (aliases: `flow`, `trail`, `blend`, `crossfade`). Quotes around two-word modes are optional.
@@ -85,6 +89,27 @@ silkflow <path-to-video> "linear blend" <video quality> [options]
 
 Higher presets also use slower encoder settings for better compression.
 
+### Resolution and bitrates
+
+- **Resolution:** pass `--width <px>` or `--height <px>` to scale the output while preserving the source aspect ratio. The other side is derived automatically and both dimensions are rounded to even pixels for `yuv420p`. Pass both only when they match the source aspect ratio (within 2%); otherwise pass just one and let SilkFlow derive the other.
+- **Video bitrate:** the quality preset chooses an automatic bitrate from output width, height and fps. Override it with `--video-bitrate <rate>` (alias `--bitrate`). Plain numbers are kbps; suffixes accept `k`/`kbps`, `M`/`Mbps`, or `bps` — e.g. `8000`, `6000k`, `8M`.
+- **Audio bitrate:** defaults to `192k` for MP4 AAC and `160k` for WebM Opus. Override with `--audio-bitrate <rate>` in the same format (16–512 kbps).
+
+```bash
+# Scale to 1280px wide with a 6 Mbps video bitrate and 128 kbps audio
+silkflow clip.mp4 flow 60 high --width 1280 --video-bitrate 6M --audio-bitrate 128k
+```
+
+### Interactive mode
+
+`silkflow --interactive` (or `-i`) walks through the input path, mode, target/resample fps, quality, format, resolution, bitrates, audio handling and output path. You can pass the input video up front:
+
+```bash
+silkflow --interactive clip.mp4
+```
+
+Press Enter to accept the shown default at each prompt. The source dimensions, fps, duration and audio presence are probed first, the aspect-locked output resolution is previewed as you choose it, and existing outputs require confirmation before overwrite. The resulting render uses the exact same parser, validation and pipeline as the positional command.
+
 ## Output and audio
 
 By default the output is written next to the input as:
@@ -97,9 +122,10 @@ For example `clip-silkflow-60fps-optical-flow.mp4`. Native-cadence linear blend 
 
 - **MP4:** H.264 video + AAC audio, BT.709 colour tags, `+faststart`.
 - **WebM:** VP9 video + Opus audio.
-- **Audio:** If the input has an audio track it is preserved by default, padded with silence when shorter than the video or trimmed to the rendered video length when longer. Use `--mute` (or `--no-audio`) to export video only.
+- **Audio:** If the input has an audio track it is preserved by default, encoded at the chosen audio bitrate (MP4 AAC default 192 kbps, WebM Opus default 160 kbps), padded with silence when shorter than the video or trimmed to the rendered video length when longer. Use `--mute` (or `--no-audio`) to export video only.
 - **Safe writes:** Frames are encoded to a hidden temporary file and renamed to the final path only after ffmpeg succeeds. Existing outputs are never overwritten unless `-y` / `--overwrite` is passed.
 - **Rotation and even dimensions:** Input rotation metadata is honoured, and odd-sized video is rounded to even dimensions for `yuv420p` output.
+- **Progress:** Interactive terminals show a live line with frame count, percentage, elapsed stopwatch, fps and rolling-window ETA. Redirected stderr gets a line per decile with the same stopwatch and ETA fields.
 
 ## Options
 
@@ -114,8 +140,13 @@ For example `clip-silkflow-60fps-optical-flow.mp4`. Native-cadence linear blend 
 | `--samples <n>` | Shutter samples per frame for optical flow (1–64, default `8`). |
 | `--blend <0..1>` | Blend factor for native-cadence linear blend (default `0.5`). |
 | `--fps <n>` | Resample fps for linear blend only. |
+| `--width <px>` | Output width; height is derived automatically to preserve the source aspect ratio. |
+| `--height <px>` | Output height; width is derived automatically to preserve the source aspect ratio. |
+| `--video-bitrate <rate>`, `--bitrate <rate>` | Override the video bitrate. Plain numbers are kbps; suffixes like `8M`, `6000k` and `bps` are accepted. |
+| `--audio-bitrate <rate>` | Audio bitrate (16–512 kbps; default `192k` AAC / `160k` Opus). |
 | `-j, --jobs <n>` | Worker threads for optical-flow rendering. `0`/omitted = auto (CPU count, capped at 8); `1` renders on the main thread. |
 | `--mute`, `--no-audio` | Drop the input audio track. |
+| `--interactive`, `-i` | Ask for the options step by step. Accepts an optional input video path. |
 | `-q, --quiet` | Suppress status and progress output. |
 | `-h, --help` | Show help. |
 | `-V, --version` | Print version. |
@@ -143,6 +174,12 @@ silkflow clip.mp4 flow 60 best --webm -o clip-flow.webm
 
 # Overwrite an existing output
 silkflow clip.mp4 flow 60 high -o out.mp4 --overwrite
+
+# Scale to 720p tall, choose video/audio bitrates, and keep audio in WebM
+silkflow clip.mp4 flow 60 high --height 720 --video-bitrate 8M --audio-bitrate 160k --format webm
+
+# Ask for the options interactively
+silkflow --interactive clip.mp4
 ```
 
 ## Performance notes
@@ -158,7 +195,7 @@ Optical flow is the expensive mode because every output pixel takes multiple bil
 ## How it works
 
 1. `ffprobe` reads dimensions, frame rate, frame count, rotation, and audio presence.
-2. `ffmpeg` decodes the source to RGB24 raw frames over a pipe.
+2. Resolution options are resolved to aspect-preserving, even output dimensions, and video/audio bitrates are chosen. `ffmpeg` decodes the source to RGB24 raw frames over a pipe, scaling to the requested output dimensions when needed.
 3. A streaming ring of three source frames (`P`, `A`, `B`) feeds the renderer:
    - **Optical flow:** each interval `A → B` is downsampled to a 192-pixel-wide luma plane. A 40×~23 grid of motion vectors is estimated with SAD block matching, temporal/neighbour seeds, coarse-to-fine hill climbing, parabolic sub-pixel refinement, flat-block rejection, and edge-aware 3×3 smoothing. Each cell carries a confidence value. For every output frame the exposure window is centred around `α`; samples are bilinearly warped along the flow and mixed with a plain crossfade by confidence. Static cells and low-confidence cells skip the expensive warp path.
    - **Shutter trail:** trail samples are folded into three per-frame coefficients for `P`, `A`, and `B`, so rendering is a single linear blend per pixel.
@@ -176,6 +213,8 @@ Output frame count follows the browser cadence rule: `floor((sourceFrames − 1)
 - **`Output already exists`** — choose another path with `-o`, or pass `-y` / `--overwrite`.
 - **`exceeds the 16× source cap`** — lower the target fps; the limit matches the browser app.
 - **`Target FPS is not available for "linear blend"`** — omit the positional fps, or use `--fps <n>` to resample linear blend.
+- **`--width and --height must preserve the source aspect ratio`** — pass only `--width` or only `--height` and SilkFlow derives the other side automatically.
+- **Interactive setup cancelled** — stdin closed before every required prompt was answered. Rerun with a terminal or provide all answers when piping input.
 
 ## Development
 
