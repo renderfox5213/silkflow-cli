@@ -1,6 +1,6 @@
 {
   "name": "silkflow-cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "SilkFlow CLI — optical-flow frame interpolation, shutter trails, and linear frame blending for video.",
   "type": "module",
   "bin": {

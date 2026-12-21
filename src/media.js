@@ -354,6 +354,10 @@ export class FrameEncoder {
     } else {
       args.push('-map', '0:v:0');
     }
+    // Raw video from stdin has no known duration. Without padding, -shortest
+    // stops at a shorter audio track and closes the pipe while frames remain.
+    // apad makes the video pipe EOF the shortest stream instead.
+    const audioFilter = includeAudio ? ['-af', 'apad'] : [];
     const keyEvery = Math.max(1, Math.round(fps * 2));
     const scaleFilter =
       'scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2:out_color_matrix=bt709:out_range=tv,format=yuv420p';
@@ -380,8 +384,7 @@ export class FrameEncoder {
         '-color_trc',
         'bt709',
       );
-      if (includeAudio) args.push('-c:a', 'libopus', '-b:a', '160k');
-      if (includeAudio) args.push('-shortest');
+      if (includeAudio) args.push(...audioFilter, '-c:a', 'libopus', '-b:a', '160k', '-shortest');
       args.push('-f', 'webm', this.tempOutput);
     } else {
       args.push(
@@ -406,7 +409,7 @@ export class FrameEncoder {
         '-color_trc',
         'bt709',
       );
-      if (includeAudio) args.push('-c:a', 'aac', '-b:a', '192k', '-shortest');
+      if (includeAudio) args.push(...audioFilter, '-c:a', 'aac', '-b:a', '192k', '-shortest');
       args.push('-movflags', '+faststart', '-f', 'mp4', this.tempOutput);
     }
 
