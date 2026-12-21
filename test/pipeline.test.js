@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { resolveOutputDimensions, resolveOutputPath, processVideo } from '../src/pipeline.js';
 import { collectInteractiveOptions } from '../src/interactive.js';
-import { runCapture } from '../src/media.js';
+import { runCapture, FrameEncoder, QUALITY_PRESETS } from '../src/media.js';
 
 test('resolveOutputDimensions preserves aspect ratio and rounds to even pixels', () => {
   assert.deepEqual(resolveOutputDimensions(1920, 1080, 1280), { width: 1280, height: 720 });
@@ -206,6 +206,31 @@ const hasFfmpeg = (() => {
     return false;
   }
 })();
+
+test('audio encoding normalizes irregular source timestamps before padding', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'silkflow-encoder-'));
+  const encoder = new FrameEncoder({
+    input: path.join(dir, 'in.mp4'),
+    output: path.join(dir, 'out.mp4'),
+    tempOutput: path.join(dir, '.out.tmp.mp4'),
+    format: 'mp4',
+    width: 64,
+    height: 36,
+    fps: 10,
+    bitrate: 500_000,
+    audioBitrate: 128_000,
+    preset: QUALITY_PRESETS.high,
+    includeAudio: true,
+  });
+  try {
+    const filterIndex = encoder.args.indexOf('-af');
+    assert.ok(filterIndex >= 0, 'expected an audio filter');
+    assert.equal(encoder.args[filterIndex + 1], 'aresample=async=1:first_pts=0,apad');
+  } finally {
+    await encoder.abort();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('renders with aspect-preserving scaling and a custom audio bitrate', { skip: !hasFfmpeg }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'silkflow-render-'));

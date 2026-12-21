@@ -122,7 +122,7 @@ For example `clip-silkflow-60fps-optical-flow.mp4`. Native-cadence linear blend 
 
 - **MP4:** H.264 video + AAC audio, BT.709 colour tags, `+faststart`.
 - **WebM:** VP9 video + Opus audio.
-- **Audio:** If the input has an audio track it is preserved by default, encoded at the chosen audio bitrate (MP4 AAC default 192 kbps, WebM Opus default 160 kbps), padded with silence when shorter than the video or trimmed to the rendered video length when longer. Use `--mute` (or `--no-audio`) to export video only.
+- **Audio:** If the input has an audio track it is preserved by default, encoded at the chosen audio bitrate (MP4 AAC default 192 kbps, WebM Opus default 160 kbps), padded with silence when shorter than the video or trimmed to the rendered video length when longer. Source audio timestamps are normalized before encoding, so clips with jittered audio packet timing (common in web/mobile exports) still produce clean, constant-frame-duration AAC/Opus tracks that play in strict players as well as VLC. Use `--mute` (or `--no-audio`) to export video only.
 - **Safe writes:** Frames are encoded to a hidden temporary file and renamed to the final path only after ffmpeg succeeds. Existing outputs are never overwritten unless `-y` / `--overwrite` is passed.
 - **Rotation and even dimensions:** Input rotation metadata is honoured, and odd-sized video is rounded to even dimensions for `yuv420p` output.
 - **Progress:** Interactive terminals show a live line with frame count, percentage, elapsed stopwatch, fps and rolling-window ETA. Redirected stderr gets a line per decile with the same stopwatch and ETA fields.

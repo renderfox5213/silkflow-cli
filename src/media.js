@@ -368,7 +368,16 @@ export class FrameEncoder {
     // Raw video from stdin has no known duration. Without padding, -shortest
     // stops at a shorter audio track and closes the pipe while frames remain.
     // apad makes the video pipe EOF the shortest stream instead.
-    const audioFilter = includeAudio ? ['-af', 'apad'] : [];
+    //
+    // Re-encoded audio must also get a clean, constant timestamp clock. Some
+    // inputs (for example web/mobile exports) carry jittered audio packet PTS;
+    // ffmpeg otherwise passes that jitter through to the AAC/Opus encoder,
+    // producing an MP4 with non-uniform AAC frame durations that strict
+    // players refuse to play. aresample=async=1:first_pts=0 rebuilds a regular
+    // clock from the decoded samples before padding.
+    const audioFilter = includeAudio
+      ? ['-af', 'aresample=async=1:first_pts=0,apad']
+      : [];
     const keyEvery = Math.max(1, Math.round(fps * 2));
     const scaleFilter =
       'scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2:out_color_matrix=bt709:out_range=tv,format=yuv420p';
