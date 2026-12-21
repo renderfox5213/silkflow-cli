@@ -43,11 +43,16 @@ function formatBitrate(bps) {
 /**
  * Line-oriented prompt queue that works both on an interactive TTY and with
  * piped answers (where all lines may arrive before the first prompt is read).
+ *
+ * Readline owns the prompt in a TTY so typed characters are echoed and line
+ * editing works normally. In a pipe we echo each answer ourselves so the
+ * transcript still reads like a conversation.
  * @param {NodeJS.ReadableStream} [input]
  * @param {NodeJS.WritableStream} [output]
  */
 function createPrompter(input = process.stdin, output = process.stdout) {
-  const rl = readline.createInterface({ input, terminal: Boolean(input.isTTY) });
+  const terminal = Boolean(input.isTTY);
+  const rl = readline.createInterface({ input, output, terminal });
   const lines = [];
   const waiters = [];
   let closed = false;
@@ -59,10 +64,18 @@ function createPrompter(input = process.stdin, output = process.stdout) {
     return error;
   };
 
+  const echo = (line) => {
+    if (!terminal) output.write(`${line}\n`);
+  };
+
   rl.on('line', (line) => {
     const waiter = waiters.shift();
-    if (waiter) waiter.resolve(line);
-    else lines.push(line);
+    if (waiter) {
+      echo(line);
+      waiter.resolve(line);
+    } else {
+      lines.push(line);
+    }
   });
   rl.on('close', () => {
     closed = true;
@@ -74,8 +87,17 @@ function createPrompter(input = process.stdin, output = process.stdout) {
 
   return {
     ask(prompt) {
-      output.write(prompt);
-      if (lines.length) return Promise.resolve(lines.shift());
+      if (terminal) {
+        rl.setPrompt(prompt);
+        rl.prompt();
+      } else {
+        output.write(prompt);
+      }
+      if (lines.length) {
+        const line = lines.shift();
+        echo(line);
+        return Promise.resolve(line);
+      }
       if (closed) return Promise.reject(abort());
       return new Promise((resolve, reject) => waiters.push({ resolve, reject }));
     },
@@ -162,6 +184,7 @@ export async function main(argv) {
         meta: { version: VERSION },
         write: (text) => process.stdout.write(text),
         inputDefault: options.input || null,
+        color: Boolean(process.stdout.isTTY) && !process.env.NO_COLOR,
       });
       options = interactiveOptions;
     } catch (error) {
@@ -170,7 +193,8 @@ export async function main(argv) {
         return 2;
       }
       if (error && (error.code === 'ABORT_ERR' || error.name === 'AbortError')) {
-        process.stderr.write('\nsilkflow: interactive setup cancelled.\n');
+        const message = error.friendly ? error.message : 'interactive setup cancelled.';
+        process.stderr.write(`\nsilkflow: ${message}\n`);
         return 1;
       }
       throw error;

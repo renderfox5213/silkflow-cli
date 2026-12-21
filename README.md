@@ -102,13 +102,13 @@ silkflow clip.mp4 flow 60 high --width 1280 --video-bitrate 6M --audio-bitrate 1
 
 ### Interactive mode
 
-`silkflow --interactive` (or `-i`) walks through the input path, mode, target/resample fps, quality, format, resolution, bitrates, audio handling and output path. You can pass the input video up front:
+`silkflow --interactive` (or `-i`) is a guided setup that covers every render option: input path, mode, target/resample fps, mode-specific motion settings (shutter angle, samples, render threads, trail decay, or blend amount), quality preset, format, aspect-locked resolution, video/audio bitrates, audio keep/mute and output path. You can pass the input video up front:
 
 ```bash
 silkflow --interactive clip.mp4
 ```
 
-Press Enter to accept the shown default at each prompt. The source dimensions, fps, duration and audio presence are probed first, the aspect-locked output resolution is previewed as you choose it, and existing outputs require confirmation before overwrite. The resulting render uses the exact same parser, validation and pipeline as the positional command.
+The setup is grouped into numbered steps with short explanations, colour on interactive terminals, and live validation — press Enter to accept any shown `[default]`. The source dimensions, fps, duration and audio presence are probed first, the matching output height is suggested from the width you enter, existing outputs require confirmation before overwrite, and a final review table summarizes the render before you confirm. In a terminal your typed input is echoed and line editing works normally; piped answers are echoed to the transcript. Ctrl+C or closing input cancels cleanly without writing files. The resulting render uses the exact same parser, validation and pipeline as the positional command.
 
 ## Output and audio
 

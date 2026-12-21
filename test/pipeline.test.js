@@ -54,24 +54,7 @@ test('resolveOutputPath builds automatic names and honours explicit paths', () =
   assert.equal(explicit, path.resolve('out/custom.mp4'));
 });
 
-test('interactive setup builds validated options from prompt answers', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'silkflow-interactive-'));
-  const input = path.join(dir, 'clip.mp4');
-  fs.writeFileSync(input, 'placeholder');
-  const output = path.join(dir, 'out.mp4');
-  const answers = [
-    input, // input path
-    '1', // mode: optical flow
-    '20', // target fps
-    'high', // quality
-    'mp4', // format
-    '160', // width
-    '90', // height
-    '8M', // video bitrate
-    'keep', // audio
-    '128k', // audio bitrate
-    output, // output path
-  ];
+async function runInteractive({ answers, input, output, hasAudio = true }) {
   let cursor = 0;
   const prompts = [];
   const text = [];
@@ -89,14 +72,43 @@ test('interactive setup builds validated options from prompt answers', async () 
       fps: 10,
       duration: 2,
       frameCount: 20,
-      hasAudio: true,
+      hasAudio,
     }),
     write: (chunk) => text.push(chunk),
   });
+  return { options, prompts, text: text.join(''), cursor };
+}
+
+test('interactive setup collects flow options including motion and thread settings', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'silkflow-interactive-'));
+  const input = path.join(dir, 'clip.mp4');
+  fs.writeFileSync(input, 'placeholder');
+  const output = path.join(dir, 'out.mp4');
+  const answers = [
+    input, // input path
+    '1', // mode: optical flow
+    '20', // target fps
+    '270', // shutter angle
+    '12', // samples
+    '2', // render threads
+    'high', // quality
+    'mp4', // format
+    '160', // width
+    '90', // height
+    '8M', // video bitrate
+    'keep', // audio
+    '128k', // audio bitrate
+    output, // output path
+    'y', // start render
+  ];
+  const { options, prompts, text, cursor } = await runInteractive({ answers, input, output });
   assert.equal(cursor, answers.length);
   assert.equal(options.input, input);
   assert.equal(options.mode, 'flow');
   assert.equal(options.targetFps, 20);
+  assert.equal(options.shutterAngle, 270);
+  assert.equal(options.samples, 12);
+  assert.equal(options.jobs, 2);
   assert.equal(options.quality, 'high');
   assert.equal(options.format, 'mp4');
   assert.equal(options.width, 160);
@@ -106,8 +118,83 @@ test('interactive setup builds validated options from prompt answers', async () 
   assert.equal(options.mute, false);
   assert.equal(options.output, output);
   assert.match(prompts[0], /Input video path/);
-  assert.match(text.join(''), /Source: 320×180/);
-  assert.match(text.join(''), /Resolution stays locked/);
+  assert.match(text, /Step 1\/7/);
+  assert.match(text, /320×180/);
+  assert.match(text, /Output size 160×90/);
+  assert.match(text, /Optical flow · 270° shutter · 12 samples · 2 threads/);
+  assert.ok(prompts.some((p) => /Start render\?/.test(p)));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('interactive setup supports native linear blend and muted audio', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'silkflow-interactive-'));
+  const input = path.join(dir, 'clip.mp4');
+  fs.writeFileSync(input, 'placeholder');
+  const output = path.join(dir, 'out.webm');
+  const answers = [
+    input, // input path
+    '3', // mode: linear blend
+    '', // native cadence
+    '0.7', // blend amount
+    'master', // quality
+    'webm', // format
+    '', // default width
+    '', // default height
+    '', // automatic video bitrate
+    'mute', // audio
+    output, // output path
+    'y', // start render
+  ];
+  const { options, text, cursor } = await runInteractive({ answers, input, output });
+  assert.equal(cursor, answers.length);
+  assert.equal(options.mode, 'linear');
+  assert.equal(options.fps, null);
+  assert.equal(options.blend, 0.7);
+  assert.equal(options.quality, 'master');
+  assert.equal(options.format, 'webm');
+  assert.equal(options.videoBitrate, null);
+  assert.equal(options.mute, true);
+  assert.equal(options.audioBitrate, null);
+  assert.equal(options.output, output);
+  assert.match(text, /Linear blend · native cadence · blend 0.7/);
+  assert.match(text, /muted/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('interactive setup collects trail shutter, decay and default audio bitrate', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'silkflow-interactive-'));
+  const input = path.join(dir, 'clip.mp4');
+  fs.writeFileSync(input, 'placeholder');
+  const output = path.join(dir, 'out.webm');
+  const answers = [
+    input, // input path
+    '2', // mode: shutter trail
+    '20', // target fps
+    '90', // shutter angle
+    '0.4', // decay
+    'compact', // quality
+    'webm', // format
+    '160', // width
+    '', // suggested height
+    '', // automatic video bitrate
+    'keep', // audio
+    '', // default audio bitrate (160k for WebM)
+    output, // output path
+    'y', // start render
+  ];
+  const { options, text, cursor } = await runInteractive({ answers, input, output });
+  assert.equal(cursor, answers.length);
+  assert.equal(options.mode, 'trail');
+  assert.equal(options.targetFps, 20);
+  assert.equal(options.shutterAngle, 90);
+  assert.equal(options.decay, 0.4);
+  assert.equal(options.format, 'webm');
+  assert.equal(options.width, 160);
+  assert.equal(options.height, 90);
+  assert.equal(options.audioBitrate, 160_000);
+  assert.equal(options.mute, false);
+  assert.match(text, /Shutter trail · 90° shutter · decay 0.4/);
+  assert.match(text, /Opus 160 kbps/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
